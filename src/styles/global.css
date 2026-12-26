@@ -314,12 +314,49 @@ kbd {
 }
 
 .sidebar-foot {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
   padding: 10px;
   border-top: 1px solid var(--border);
 }
-.settings-btn {
-  width: 100%;
+.sidebar-foot .btn {
+  height: 36px;
+  min-width: 0;
   justify-content: center;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+.sidebar-foot .settings-btn {
+  flex: 1 1 auto;
+}
+.sidebar-foot .reorder-btn {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--muted);
+}
+.sidebar-foot .reorder-btn:hover {
+  color: var(--text);
+}
+.btn.ghost.reorder-btn.active {
+  background: var(--accent-soft-bg);
+  border-color: var(--accent2);
+  color: var(--accent-strong);
+}
+.btn.ghost.reorder-btn.active:hover {
+  background: var(--accent-soft-bg);
+  border-color: var(--accent2);
+}
+.btn.ghost.reorder-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn.ghost.reorder-btn:disabled:hover {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--muted);
 }
 
 .resizer {
@@ -782,6 +819,7 @@ kbd {
 }
 
 .cell {
+  position: relative;
   min-width: 0;
 }
 
@@ -811,6 +849,91 @@ kbd {
 .card.blocked {
   cursor: not-allowed;
   opacity: 0.75;
+}
+
+/* 排序态：卡片可按住拖动；拖拽中的卡片半透明，落点用竖线指示 */
+.grid.reorder-mode .card {
+  cursor: grab;
+  user-select: none;
+  transform-origin: 50% 70%;
+  /* 进入排序态时轻抖一下，提示卡片现在可以拖动 */
+  animation: reorder-wiggle 0.42s ease-in-out both;
+}
+.grid.reorder-mode .cell:nth-child(3n + 2) .card {
+  animation-delay: 0.045s;
+}
+.grid.reorder-mode .cell:nth-child(3n + 3) .card {
+  animation-delay: 0.09s;
+}
+.grid.reorder-mode .card:hover {
+  transform: none;
+  border-color: var(--border);
+  box-shadow: none;
+}
+.grid.reorder-mode .card:active {
+  cursor: grabbing;
+}
+.grid.reorder-mode .card.blocked {
+  opacity: 0.75;
+}
+.grid.reorder-mode .card.dragging {
+  opacity: 0.35;
+}
+@keyframes reorder-wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  18% {
+    transform: rotate(-1.4deg) translateY(-1px);
+  }
+  36% {
+    transform: rotate(1.4deg) translateY(1px);
+  }
+  54% {
+    transform: rotate(-1deg);
+  }
+  72% {
+    transform: rotate(0.8deg);
+  }
+  88% {
+    transform: rotate(-0.4deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .grid.reorder-mode .card {
+    animation: none;
+  }
+}
+.cell.drop-before::before,
+.cell.drop-after::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent2);
+  box-shadow: 0 0 0 3px var(--accent-soft-bg);
+  pointer-events: none;
+  z-index: 2;
+}
+.cell.drop-before::before {
+  left: -7px;
+}
+.cell.drop-after::after {
+  right: -7px;
+}
+
+.reorder-hint {
+  margin-top: 18px;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.reorder-hint + .grid {
+  margin-top: 14px;
 }
 
 .card-title {

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CSSProperties, MouseEvent as ReactMouseEvent, RefObject } from 'react';
+import type { CSSProperties, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, RefObject } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import type { DropPosition } from '../../core/reorder';
 import type { LinkNode, Settings } from '../../core/types';
-import { BookmarkCard } from './BookmarkCard';
+import { BookmarkCard, type BookmarkCardDrag } from './BookmarkCard';
 
 /** 超过 300 条启用虚拟滚动 */
 const VIRTUAL_THRESHOLD = 300;
@@ -21,11 +22,110 @@ interface BookmarkGridProps {
   openInNewTab: boolean;
   scrollParentRef: RefObject<HTMLDivElement>;
   onCardContextMenu: (e: ReactMouseEvent, link: LinkNode) => void;
+  /** 排序态：卡片可拖动（点击不跳转） */
+  reorderMode?: boolean;
+  /** 正在把新顺序写回浏览器书签：暂时禁止再次拖动 */
+  reordering?: boolean;
+  /** 松手时回调：把 draggedId 放到 targetId 的前 / 后（同一目录内） */
+  onReorder?: (draggedId: string, targetId: string, position: DropPosition) => void;
+}
+
+interface GridViewProps extends BookmarkGridProps {
+  dragForLink: (link: LinkNode) => BookmarkCardDrag | undefined;
+}
+
+interface DragState {
+  draggedId: string | null;
+  overId: string | null;
+  edge: DropPosition | null;
+}
+const NO_DRAG: DragState = { draggedId: null, overId: null, edge: null };
+
+function dropEdgeFromEvent(e: ReactDragEvent<HTMLAnchorElement>): DropPosition {
+  const rect = e.currentTarget.getBoundingClientRect();
+  return e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
 }
 
 export function BookmarkGrid(props: BookmarkGridProps) {
-  if (props.links.length > VIRTUAL_THRESHOLD) return <VirtualGrid {...props} />;
-  return <SimpleGrid {...props} />;
+  const { links, reorderMode = false, reordering = false, onReorder } = props;
+  const [drag, setDrag] = useState<DragState>(NO_DRAG);
+  /** 拖拽中的书签 id（ref 供 dragover / drop 同步读取，不依赖 state 刷新时机） */
+  const draggingRef = useRef<string | null>(null);
+  /** 当前是否真的可拖：排序态、无写回操作、至少两条书签 */
+  const canDrag = reorderMode && !reordering && !!onReorder && links.length > 1;
+
+  const resetDrag = () => {
+    draggingRef.current = null;
+    setDrag(NO_DRAG);
+  };
+
+  // 退出排序态 / 进入写回中：清掉可能残留的拖拽状态
+  useEffect(() => {
+    if (!canDrag) resetDrag();
+    // resetDrag 每次渲染都是新函数，依赖 canDrag 即可
+  }, [canDrag]);
+
+  // 拖拽被取消或源节点被虚拟列表卸载时兜底清理；正常流程由 onDrop / onDragEnd 收尾
+  useEffect(() => {
+    if (!drag.draggedId) return;
+    const end = () => resetDrag();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') end();
+    };
+    window.addEventListener('dragend', end);
+    window.addEventListener('drop', end);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('dragend', end);
+      window.removeEventListener('drop', end);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [drag.draggedId]);
+
+  const dragForLink = (link: LinkNode): BookmarkCardDrag | undefined => {
+    if (!canDrag) return undefined;
+    const edge = drag.overId === link.id && drag.draggedId !== link.id ? drag.edge : null;
+    return {
+      dragging: drag.draggedId === link.id,
+      dropEdge: edge,
+      onDragStart: (e) => {
+        if (draggingRef.current) return;
+        draggingRef.current = link.id;
+        setDrag({ draggedId: link.id, overId: null, edge: null });
+        e.dataTransfer.effectAllowed = 'move';
+        // 需要写入数据才能真正开始拖拽；具体内容不参与落点判断
+        e.dataTransfer.setData('text/plain', link.id);
+      },
+      onDragOver: (e) => {
+        const draggedId = draggingRef.current;
+        if (!draggedId) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (draggedId === link.id) {
+          setDrag((prev) => (prev.overId === null ? prev : { ...prev, overId: null, edge: null }));
+          return;
+        }
+        const nextEdge = dropEdgeFromEvent(e);
+        setDrag((prev) =>
+          prev.draggedId === draggedId && prev.overId === link.id && prev.edge === nextEdge
+            ? prev
+            : { draggedId, overId: link.id, edge: nextEdge },
+        );
+      },
+      onDrop: (e) => {
+        const draggedId = draggingRef.current;
+        if (!draggedId) return;
+        e.preventDefault();
+        const position = dropEdgeFromEvent(e);
+        resetDrag();
+        if (draggedId !== link.id) onReorder?.(draggedId, link.id, position);
+      },
+      onDragEnd: () => resetDrag(),
+    };
+  };
+
+  if (links.length > VIRTUAL_THRESHOLD) return <VirtualGrid {...props} dragForLink={dragForLink} />;
+  return <SimpleGrid {...props} dragForLink={dragForLink} />;
 }
 
 /**
@@ -38,9 +138,17 @@ function gridColumns(perRow: Settings['cardsPerRowHint']): CSSProperties {
   return { gridTemplateColumns: `repeat(auto-fill, minmax(${minTrack}, 1fr))` };
 }
 
-function SimpleGrid({ links, perRow, allowFileUrls, openInNewTab, onCardContextMenu }: BookmarkGridProps) {
+function SimpleGrid({
+  links,
+  perRow,
+  allowFileUrls,
+  openInNewTab,
+  onCardContextMenu,
+  reorderMode = false,
+  dragForLink,
+}: GridViewProps) {
   return (
-    <div className="grid" role="list" style={gridColumns(perRow)}>
+    <div className={`grid${reorderMode ? ' reorder-mode' : ''}`} role="list" style={gridColumns(perRow)}>
       {links.map((link) => (
         <BookmarkCard
           key={link.id}
@@ -48,6 +156,7 @@ function SimpleGrid({ links, perRow, allowFileUrls, openInNewTab, onCardContextM
           allowFileUrls={allowFileUrls}
           openInNewTab={openInNewTab}
           onContextMenu={onCardContextMenu}
+          drag={dragForLink(link)}
         />
       ))}
     </div>
@@ -58,7 +167,16 @@ function SimpleGrid({ links, perRow, allowFileUrls, openInNewTab, onCardContextM
  * 虚拟滚动网格：外层滚动容器是页面内容区（.content），
  * 用 scrollMargin 抵消网格在滚动容器内的偏移。
  */
-function VirtualGrid({ links, perRow, allowFileUrls, openInNewTab, scrollParentRef, onCardContextMenu }: BookmarkGridProps) {
+function VirtualGrid({
+  links,
+  perRow,
+  allowFileUrls,
+  openInNewTab,
+  scrollParentRef,
+  onCardContextMenu,
+  reorderMode = false,
+  dragForLink,
+}: GridViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   // 初值与固定列数设置一致，避免首帧用 6 列切分后再重算造成的闪动
   const [cols, setCols] = useState<number>(perRow === 'auto' ? 6 : perRow);
@@ -97,7 +215,7 @@ function VirtualGrid({ links, perRow, allowFileUrls, openInNewTab, scrollParentR
 
   return (
     <div
-      className="grid vgrid"
+      className={`grid vgrid${reorderMode ? ' reorder-mode' : ''}`}
       role="list"
       ref={wrapRef}
       style={{ height: virtualizer.getTotalSize() }}
@@ -122,6 +240,7 @@ function VirtualGrid({ links, perRow, allowFileUrls, openInNewTab, scrollParentR
                 allowFileUrls={allowFileUrls}
                 openInNewTab={openInNewTab}
                 onContextMenu={onCardContextMenu}
+                drag={dragForLink(link)}
               />
             ))}
           </div>

@@ -52,6 +52,8 @@ export function FolderTree({ roots, selectedId, expandDepth, scrollParentRef, on
   /** 按 id 缓存的稳定 ref 回调，避免每次渲染重挂全部行 */
   const refCallbacks = useRef(new Map<string, (el: HTMLDivElement | null) => void>());
   const knownIds = useRef<Set<string> | null>(null);
+  /** 上一轮各目录的子目录数：用于识别「已知目录首次有了子目录」并自动展开 */
+  const childCounts = useRef<Map<string, number> | null>(null);
   const pendingFocus = useRef<string | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -68,22 +70,31 @@ export function FolderTree({ roots, selectedId, expandDepth, scrollParentRef, on
     enabled: virtual,
   });
 
-  /* 模型变化时对账展开状态：清理失效 id、按默认深度展开新增目录、保留手动展开 */
+  /* 模型变化时对账展开状态：清理失效 id、按默认深度展开新增目录 / 首次获得子目录的已知目录、保留手动展开 */
   useEffect(() => {
     const current = new Set<string>();
+    const nextCounts = new Map<string, number>();
     const fresh: string[] = [];
+    const previousCounts = childCounts.current;
     const walk = (nodes: FolderNode[]) => {
       for (const n of nodes) {
         current.add(n.id);
-        if (knownIds.current && !knownIds.current.has(n.id) && n.children.length > 0 && n.depth < expandDepth) {
+        const wasKnown = knownIds.current?.has(n.id) ?? false;
+        const isNew = previousCounts !== null && !wasKnown;
+        // 快照先渲染时根目录可能还没有子目录（不满足初始展开条件）；真实模型随后带回
+        // 第一个子目录时它已是「已知目录」，需要识别「子目录数 0 → >0」才能补展开。
+        const justGainedChildren = wasKnown && previousCounts?.get(n.id) === 0;
+        if ((isNew || justGainedChildren) && n.children.length > 0 && n.depth < expandDepth) {
           fresh.push(n.id);
         }
+        nextCounts.set(n.id, n.children.length);
         walk(n.children);
       }
     };
     walk(roots);
     const firstRun = knownIds.current === null;
     knownIds.current = current;
+    childCounts.current = nextCounts;
     for (const id of [...refCallbacks.current.keys()]) {
       if (!current.has(id)) refCallbacks.current.delete(id);
     }

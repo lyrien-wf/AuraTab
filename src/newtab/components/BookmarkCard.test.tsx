@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { LinkNode } from '../../core/types';
-import { BookmarkCard } from './BookmarkCard';
+import { BookmarkCard, type BookmarkCardDrag } from './BookmarkCard';
 
 // vitest 未开 globals，RTL 不会自动清理，用例间手动 unmount
 afterEach(cleanup);
@@ -43,5 +43,60 @@ describe('BookmarkCard 拦截态无障碍', () => {
     expect(a.getAttribute('target')).toBeNull();
     expect(a.getAttribute('aria-disabled')).toBe('true');
     expect(a.tabIndex).toBe(0);
+  });
+});
+
+const dragProps = (overrides: Partial<BookmarkCardDrag> = {}): BookmarkCardDrag => ({
+  dragging: false,
+  dropEdge: null,
+  onDragStart: () => {},
+  onDragOver: () => {},
+  onDrop: () => {},
+  onDragEnd: () => {},
+  ...overrides,
+});
+
+/** 排序态：卡片可拖动、点击不跳转、落点标记 */
+describe('BookmarkCard 排序态', () => {
+  it('可拖动、落点标记落在 cell 上，点击被阻止默认跳转', () => {
+    const { container } = render(
+      <BookmarkCard
+        link={link('https://example.com')}
+        allowFileUrls={false}
+        openInNewTab={false}
+        onContextMenu={() => {}}
+        drag={dragProps({ dropEdge: 'before' })}
+      />,
+    );
+    const a = screen.getByRole('link');
+    expect(a.getAttribute('draggable')).toBe('true');
+    expect(a.className).not.toContain('dragging');
+    expect(container.querySelector('.cell')?.className).toContain('drop-before');
+    // fireEvent 返回 false 表示 defaultPrevented（链接不会跳转）
+    expect(fireEvent.click(a)).toBe(false);
+  });
+
+  it('拖拽中的卡片带 dragging 标记', () => {
+    render(
+      <BookmarkCard
+        link={link('https://example.com')}
+        allowFileUrls={false}
+        openInNewTab={false}
+        onContextMenu={() => {}}
+        drag={dragProps({ dragging: true })}
+      />,
+    );
+    expect(screen.getByRole('link').className).toContain('dragging');
+  });
+
+  it('非排序态：没有 draggable 属性，点击不被阻止', () => {
+    // 用同文档锚点避免 jsdom 真的尝试导航
+    const samePage = `${window.location.origin}${window.location.pathname}#anchor`;
+    render(
+      <BookmarkCard link={link(samePage)} allowFileUrls={false} openInNewTab={false} onContextMenu={() => {}} />,
+    );
+    const a = screen.getByRole('link');
+    expect(a.getAttribute('draggable')).toBeNull();
+    expect(fireEvent.click(a)).toBe(true);
   });
 });

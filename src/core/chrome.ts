@@ -115,6 +115,62 @@ export async function getTree(): Promise<BookmarkTreeNode[]> {
   throw new Error('chrome.bookmarks API 不可用：请通过浏览器「加载解压缩的扩展」方式使用 AuraTab');
 }
 
+function findNodeInTree(nodes: BookmarkTreeNode[], id: string): BookmarkTreeNode | undefined {
+  for (const node of nodes) {
+    if (node.id === id) return node;
+    if (node.children) {
+      const hit = findNodeInTree(node.children, id);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 读取某目录的真实子节点顺序（含子文件夹），排序时用于换算 move 的 index。
+ * 真实扩展环境走 getChildren；只有 getTree 的降级环境（测试 / 旧实现）从树里查。
+ */
+export async function getBookmarkChildren(id: string): Promise<BookmarkTreeNode[]> {
+  const c = chromeGlobal();
+  if (c?.bookmarks?.getChildren) {
+    return (await c.bookmarks.getChildren(id)) as unknown as BookmarkTreeNode[];
+  }
+  if (c?.bookmarks?.getTree) {
+    const tree = (await c.bookmarks.getTree()) as unknown as BookmarkTreeNode[];
+    return findNodeInTree(tree, id)?.children ?? [];
+  }
+  if (import.meta.env.DEV) return findNodeInTree(DEMO_TREE, id)?.children ?? [];
+  throw new Error('chrome.bookmarks API 不可用：请通过浏览器「加载解压缩的扩展」方式使用 AuraTab');
+}
+
+/**
+ * 把书签移动到同一父目录内的新位置（真正写回浏览器书签）。
+ * destination.index 的语义与换算见 core/reorder.ts。
+ */
+export async function moveBookmark(
+  id: string,
+  destination: { parentId: string; index: number },
+): Promise<void> {
+  const c = chromeGlobal();
+  if (c?.bookmarks?.move) {
+    await c.bookmarks.move(id, destination);
+    return;
+  }
+  // 开发预览（无扩展 API）：在演示树上模拟 Chromium 的同父级移动语义
+  if (import.meta.env.DEV && !c?.bookmarks?.getTree) {
+    const parent = findNodeInTree(DEMO_TREE, destination.parentId);
+    if (!parent?.children) throw new Error('演示书签树中找不到目标目录');
+    const from = parent.children.findIndex((node) => node.id === id);
+    if (from < 0) throw new Error('演示书签树中找不到要移动的书签');
+    const [node] = parent.children.splice(from, 1);
+    let insertAt = destination.index;
+    if (insertAt > from) insertAt -= 1;
+    parent.children.splice(insertAt, 0, node);
+    return;
+  }
+  throw new Error('chrome.bookmarks.move API 不可用：请通过浏览器「加载解压缩的扩展」方式使用 AuraTab');
+}
+
 /* ---------------------------------- 存储 ---------------------------------- */
 
 const memoryStore: Record<StorageArea, Map<string, unknown>> = {

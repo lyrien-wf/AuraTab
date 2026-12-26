@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { loadModel } from '../core/bookmarks';
-import { onBookmarksDirty, openNewTab, openOptionsPage } from '../core/chrome';
+import { getBookmarkChildren, moveBookmark, onBookmarksDirty, openNewTab, openOptionsPage } from '../core/chrome';
+import { bookmarkMoveIndex, reorderLinks } from '../core/reorder';
+import type { DropPosition } from '../core/reorder';
 import { ENGINE_LABELS, buildSearchUrl, isEngineQuery, searchLinks, stripEnginePrefix } from '../core/search';
 import { affectsBookmarkModel, loadSettings, onSettingsChanged, saveSettings } from '../core/settings';
 import { loadSnapshot, loadUI, saveSnapshot, saveUI } from '../core/snapshot';
@@ -44,6 +46,10 @@ export default function App() {
   } | null>(null);
   /** 重试计数：变化即重新执行一次启动流程 */
   const [bootNonce, setBootNonce] = useState(0);
+  /** 排序态：侧栏「调整顺序」开启后，右侧书签卡片可拖动 */
+  const [reorderMode, setReorderMode] = useState(false);
+  /** 正在把拖拽后的新顺序写回浏览器书签（期间不允许再次拖动） */
+  const [reordering, setReordering] = useState(false);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -54,6 +60,8 @@ export default function App() {
   const flipFromRef = useRef<{ hero: number; dock: number } | null>(null);
   /** 目录点击守卫：记录上次点击用于双击保护 */
   const clickGuardRef = useRef<{ id: string; at: number; timer?: number } | null>(null);
+  /** 排序写回的重入保护（state 更新前的同步锁） */
+  const reorderingRef = useRef(false);
   const settingsRef = useRef<Settings | null>(null);
   settingsRef.current = settings;
 
@@ -150,11 +158,12 @@ export default function App() {
       } else if (e.key === 'Escape') {
         if (menu) setMenu(null);
         else if (drawerOpen) setDrawerOpen(false);
+        else if (reorderMode) setReorderMode(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [menu, drawerOpen]);
+  }, [menu, drawerOpen, reorderMode]);
 
   /* toast 自动消失 */
   useEffect(() => {
@@ -180,6 +189,13 @@ export default function App() {
     : model && selectedId
       ? (model.linksByFolder.get(selectedId) ?? [])
       : [];
+  /** 可进入 / 保持排序态：已选中目录、未在搜索、当前目录至少两条直接书签 */
+  const canReorder = !!selectedId && !searching && !query.trim() && visibleLinks.length > 1;
+
+  /* 搜索 / 取消选中 / 目录内书签不足两条时，自动退出排序态 */
+  useEffect(() => {
+    if (reorderMode && !canReorder) setReorderMode(false);
+  }, [reorderMode, canReorder]);
 
   /* 选中 / 取消选中时，让时钟与搜索框从原位置平滑滑动到新位置（可配置，尊重减少动效偏好） */
   useLayoutEffect(() => {
@@ -352,6 +368,43 @@ export default function App() {
     await saveSettings(next);
   }, []);
 
+  /**
+   * 把拖拽结果写回浏览器书签（仅同目录内排序）。
+   * 入参来自 BookmarkGrid：目标卡片 + 松手位置在其左 / 右半侧。
+   */
+  const handleReorder = async (draggedId: string, targetId: string, position: DropPosition) => {
+    const s = settingsRef.current;
+    const folderId = selectedId;
+    if (!s || !folderId || reorderingRef.current) return;
+    const links = model?.linksByFolder.get(folderId);
+    if (!links) return;
+    // UI 顺序没有变化（拖回原位等）时什么都不做，不触发书签 API
+    if (!reorderLinks(links, draggedId, targetId, position)) return;
+
+    reorderingRef.current = true;
+    setReordering(true);
+    try {
+      // 真实子节点含未在右侧显示的子文件夹，必须在完整 children 上换算 index
+      const children = await getBookmarkChildren(folderId);
+      const index = bookmarkMoveIndex(children, draggedId, targetId, position);
+      if (index === null) {
+        // 书签树已经变化（书签被删 / 移动）：重读让界面回到真实状态
+        await reloadModel(s);
+        return;
+      }
+      await moveBookmark(draggedId, { parentId: folderId, index });
+      // 立即以浏览器书签树为准刷新（SW 广播还会在 300ms 后再触发一次，结果相同）
+      await reloadModel(s);
+    } catch (err) {
+      console.error('[AuraTab] 调整书签顺序失败：', err);
+      setToast('顺序调整失败，请重试');
+      void reloadModel(s);
+    } finally {
+      reorderingRef.current = false;
+      setReordering(false);
+    }
+  };
+
   if (bootError) {
     return (
       <BootError
@@ -422,6 +475,12 @@ export default function App() {
     );
   };
 
+  let reorderTitle = '调整书签顺序';
+  if (reorderMode) reorderTitle = '完成书签顺序调整';
+  else if (!selectedId) reorderTitle = '先选择一个目录，再调整书签顺序';
+  else if (searching || query.trim()) reorderTitle = '清空搜索后再调整书签顺序';
+  else if (visibleLinks.length <= 1) reorderTitle = '当前目录没有可调整顺序的书签';
+
   return (
     <div className="layout" data-drawer={drawerOpen ? 'open' : 'closed'}>
       <aside className="sidebar" style={{ width: sidebarWidth }} aria-label="收藏夹">
@@ -450,6 +509,35 @@ export default function App() {
               />
             </svg>
             设置
+          </button>
+          <button
+            type="button"
+            className={`btn ghost reorder-btn${reorderMode ? ' active' : ''}`}
+            aria-pressed={reorderMode}
+            aria-label={reorderMode ? '完成调整' : '调整顺序'}
+            disabled={!canReorder || reordering}
+            title={reorderTitle}
+            onClick={() => {
+              if (reorderMode) {
+                setReorderMode(false);
+              } else if (canReorder) {
+                setDrawerOpen(false);
+                setMenu(null);
+                setExitingGrid(null);
+                setReorderMode(true);
+              }
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+              <path
+                d="M8 4v16m0 0-3-3m3 3 3-3m5-13v16m0 0-3-3m3 3 3-3"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           </button>
         </div>
       </aside>
@@ -515,6 +603,12 @@ export default function App() {
             </div>
           )}
 
+          {reorderMode && canReorder && (
+            <div className="reorder-hint" role="status">
+              拖动书签卡片调整顺序（仅当前文件夹）；完成后再次点击排序按钮或按 Esc 退出
+            </div>
+          )}
+
           {!landing &&
             (visibleLinks.length > 0 ? (
               <BookmarkGrid
@@ -524,6 +618,9 @@ export default function App() {
                 openInNewTab={settings.openInNewTab}
                 scrollParentRef={contentRef}
                 onCardContextMenu={handleCardContextMenu}
+                reorderMode={reorderMode}
+                reordering={reordering}
+                onReorder={handleReorder}
               />
             ) : (
               renderEmptyState()

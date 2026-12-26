@@ -7,6 +7,7 @@ AuraTab 是一个轻量的 Chromium 浏览器扩展（Manifest V3），接管浏
 ## 功能亮点
 
 - 🗂️ **书签即主页** —— 目录树展示所选收藏夹根的全部层级；右侧只展示当前目录的直接书签，结构清晰、绝不混乱平铺
+- ↕️ **同目录拖动排序** —— 点击侧栏底部的方形排序按钮后按住书签卡片拖动，松手即把新顺序写回浏览器书签（浏览器自带书签管理器同步生效）
 - 🔍 **双职责搜索** —— 输入关键词实时过滤本地书签；`?` 前缀直达搜索引擎；点击搜索框左侧的引擎图标即可在 Bing / Google / 百度 / 自定义之间一键切换
 - 🕐 **时钟与日期** —— 24 小时制、秒、日期显示均可配置
 - 🎨 **外观灵活** —— 浅色 / 深色 / 跟随系统主题；每行卡片数自动或固定 6 / 8 / 10；侧栏宽度可拖拽并记忆；窄窗口自动切换为抽屉模式
@@ -39,9 +40,9 @@ AuraTab 是一个轻量的 Chromium 浏览器扩展（Manifest V3），接管浏
 #### 方案一：直接下载安装包
 
 1. 前往 [Releases](https://github.com/lyrien-wf/AuraTab/releases) 下载最新版本的 `AuraTab-vx.x.x.zip` 并解压。
-2. 将解压后的 `AuraTab-x.x.x/` 文件夹加载进浏览器（要求 Chromium 内核 114+）：
-   - **Edge**：打开 `edge://extensions` → 开启「开发人员模式」→「加载解压缩的扩展」→ 选择 `AuraTab-x.x.x/`
-   - **Chrome**：打开 `chrome://extensions` → 开启「开发者模式」→「加载已解压的扩展程序」→ 选择 `AuraTab-x.x.x/`
+2. 将解压后的 `AuraTab/` 文件夹加载进浏览器（要求 Chromium 内核 114+）：
+   - **Edge**：打开 `edge://extensions` → 开启「开发人员模式」→「加载解压缩的扩展」→ 选择 `AuraTab/`
+   - **Chrome**：打开 `chrome://extensions` → 开启「开发者模式」→「加载已解压的扩展程序」→ 选择 `AuraTab/`
 
 #### 方案二：自行构建后加载（需要 Node.js 18+）
 
@@ -72,6 +73,6 @@ Manifest V3 · React 18 · TypeScript · Vite · Vitest · @tanstack/react-virtu
 **不收集、不上传任何数据，没有后端服务。**
 
 - 扩展代码中不存在任何网络请求代码（无 `fetch` / `XMLHttpRequest`），唯一的"出网"是你主动按 Enter 跳转搜索引擎
-- 书签数据与设置都只在浏览器本地内存与 `chrome.storage.local` 中流转，**不跨设备同步**、不关联任何账号
+- 书签由浏览器保管；排序时只通过 `chrome.bookmarks.move` 把同一目录内的新顺序写回浏览器书签（若开启了浏览器账号的书签同步，由浏览器自身机制同步）。AuraTab 的设置与快照只存在本机 `chrome.storage.local`，不跨设备同步、不关联任何账号
 - 站点图标通过浏览器提供的 `_favicon` 端点读取（本机缓存），扩展代码不直接请求任何第三方图标服务
 - 严格 CSP、不使用 `eval`；打开链接前校验协议，始终拦截 `javascript:` 等伪协议书签
