@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, RefObject } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import {
+  DRAG_AUTOSCROLL_EDGE_PX,
+  DRAG_AUTOSCROLL_MAX_SPEED,
+  dragAutoScrollVelocity,
+} from '../../core/dragAutoScroll';
 import type { DropPosition } from '../../core/reorder';
 import type { LinkNode, Settings } from '../../core/types';
 import { BookmarkCard, type BookmarkCardDrag } from './BookmarkCard';
@@ -14,6 +19,8 @@ const ROW_HEIGHT = CARD_HEIGHT + GAP;
 const MIN_CARD_WIDTH = 148;
 /** 固定列数时允许更密：过高的下限会让用户选定的列数被过早降列（如 1536px 窗口选 8 列变成 7 列） */
 const MIN_FIXED_CARD_WIDTH = 120;
+/** 自动滚动单帧最大时间增量：切回后台标签页再回来时不至于一次跳过头 */
+const MAX_SCROLL_FRAME_MS = 50;
 
 interface BookmarkGridProps {
   links: LinkNode[];
@@ -47,7 +54,7 @@ function dropEdgeFromEvent(e: ReactDragEvent<HTMLAnchorElement>): DropPosition {
 }
 
 export function BookmarkGrid(props: BookmarkGridProps) {
-  const { links, reorderMode = false, reordering = false, onReorder } = props;
+  const { links, reorderMode = false, reordering = false, onReorder, scrollParentRef } = props;
   const [drag, setDrag] = useState<DragState>(NO_DRAG);
   /** 拖拽中的书签 id（ref 供 dragover / drop 同步读取，不依赖 state 刷新时机） */
   const draggingRef = useRef<string | null>(null);
@@ -81,6 +88,74 @@ export function BookmarkGrid(props: BookmarkGridProps) {
       window.removeEventListener('keydown', onKey);
     };
   }, [drag.draggedId]);
+
+  /* 排序拖拽期间：指针靠近滚动容器上 / 下沿时持续自动滚动（空白区与虚拟网格同样生效） */
+  useEffect(() => {
+    if (!drag.draggedId) return;
+    const scroller = scrollParentRef.current;
+    if (!scroller) return;
+
+    let rafId: number | null = null;
+    let lastTs: number | null = null;
+    let velocity = 0;
+
+    const stop = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      lastTs = null;
+    };
+
+    const tick = (now: number) => {
+      rafId = null;
+      if (velocity === 0) return;
+      if (lastTs !== null) {
+        const dt = Math.min(Math.max(now - lastTs, 0), MAX_SCROLL_FRAME_MS);
+        if (dt > 0) scroller.scrollTop += (velocity * dt) / 1000;
+      }
+      lastTs = now;
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const onDragOver = (e: DragEvent) => {
+      const rect = scroller.getBoundingClientRect();
+      const inside =
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom;
+      if (!inside) {
+        velocity = 0;
+        stop();
+        return;
+      }
+      // 容器空白区也允许放置，拖拽才会持续触发 dragover（靠近底部时才能滚动）
+      if (e.cancelable) e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      velocity = dragAutoScrollVelocity(
+        e.clientY,
+        rect.top,
+        rect.bottom,
+        DRAG_AUTOSCROLL_EDGE_PX,
+        DRAG_AUTOSCROLL_MAX_SPEED,
+      );
+      if (velocity === 0) {
+        stop();
+        return;
+      }
+      if (rafId === null) {
+        lastTs = null;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    window.addEventListener('dragover', onDragOver, true);
+    return () => {
+      window.removeEventListener('dragover', onDragOver, true);
+      stop();
+    };
+  }, [drag.draggedId, scrollParentRef]);
 
   const dragForLink = (link: LinkNode): BookmarkCardDrag | undefined => {
     if (!canDrag) return undefined;

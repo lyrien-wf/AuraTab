@@ -6,7 +6,10 @@ import type { DropPosition } from '../../core/reorder';
 import type { LinkNode } from '../../core/types';
 import { BookmarkGrid } from './BookmarkGrid';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const links: LinkNode[] = ['a', 'b', 'c'].map((id) => ({
   id,
@@ -68,15 +71,41 @@ function rect(left: number, width: number): DOMRect {
  * 否则 fireEvent.dragOver 会忽略 clientX（Event 构造器不接收鼠标坐标）。
  */
 function fireDrag(
-  target: Element,
+  target: Element | Window,
   type: 'dragstart' | 'dragover' | 'drop' | 'dragend',
   dataTransfer: DataTransfer,
   clientX?: number,
+  clientY?: number,
 ): void {
   const event = new Event(type, { bubbles: true, cancelable: true });
   Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
   if (clientX !== undefined) Object.defineProperty(event, 'clientX', { value: clientX });
+  if (clientY !== undefined) Object.defineProperty(event, 'clientY', { value: clientY });
   fireEvent(target, event);
+}
+
+/** 可手动逐帧推进的 requestAnimationFrame 测试替身 */
+function mockAnimationFrames() {
+  const queue = new Map<number, FrameRequestCallback>();
+  let nextId = 1;
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+    const id = nextId++;
+    queue.set(id, cb);
+    return id;
+  });
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+    queue.delete(id);
+  });
+  return {
+    queue,
+    runNext(timestamp: number) {
+      const first = queue.entries().next();
+      if (first.done) throw new Error('没有待执行的动画帧');
+      const [id, cb] = first.value;
+      queue.delete(id);
+      cb(timestamp);
+    },
+  };
 }
 
 describe('BookmarkGrid 拖拽排序', () => {
@@ -133,5 +162,71 @@ describe('BookmarkGrid 拖拽排序', () => {
     fireDrag(anchors[2], 'dragover', dt, 110);
     fireDrag(anchors[2], 'drop', dt, 110);
     expect(onReorder).not.toHaveBeenCalled();
+  });
+});
+
+describe('BookmarkGrid 拖拽自动滚动', () => {
+  it('拖到滚动容器底部时连续向下滚动，移出感应区后停止', () => {
+    const frames = mockAnimationFrames();
+    render(<Harness />);
+    const anchor = screen.getAllByRole('link')[0];
+    const scroller = anchor.closest('.grid')!.parentElement!;
+    scroller.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        right: 800,
+        top: 100,
+        bottom: 700,
+        width: 800,
+        height: 600,
+        x: 0,
+        y: 100,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const dt = makeDataTransfer();
+
+    fireDrag(anchor, 'dragstart', dt);
+    fireDrag(window, 'dragover', dt, 400, 690); // 距下沿 10px
+    expect(frames.queue.size).toBe(1);
+
+    frames.runNext(1000); // 首帧只记录时间基线
+    expect(scroller.scrollTop).toBe(0);
+    frames.runNext(1016); // 16ms 时间增量
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+
+    // 指针移到中间 → 已排队的滚动帧被取消，不再继续滚动
+    fireDrag(window, 'dragover', dt, 400, 400);
+    expect(frames.queue.size).toBe(0);
+    fireDrag(window, 'dragend', dt);
+  });
+
+  it('拖到顶部时向上滚动，拖拽结束后清理动画帧', () => {
+    const frames = mockAnimationFrames();
+    render(<Harness />);
+    const anchor = screen.getAllByRole('link')[0];
+    const scroller = anchor.closest('.grid')!.parentElement!;
+    scroller.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        right: 800,
+        top: 100,
+        bottom: 700,
+        width: 800,
+        height: 600,
+        x: 0,
+        y: 100,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    scroller.scrollTop = 200;
+    const dt = makeDataTransfer();
+
+    fireDrag(anchor, 'dragstart', dt);
+    fireDrag(window, 'dragover', dt, 400, 110); // 距上沿 10px
+    frames.runNext(1000);
+    frames.runNext(1016);
+    expect(scroller.scrollTop).toBeLessThan(200);
+
+    fireDrag(window, 'dragend', dt);
+    expect(frames.queue.size).toBe(0);
   });
 });
