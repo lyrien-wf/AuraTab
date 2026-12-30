@@ -1074,6 +1074,235 @@ kbd {
   margin-top: 4px;
 }
 
+/* ---------------- 编辑书签弹窗（Edge「编辑收藏夹」风格） ---------------- */
+
+.edit-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 180;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.32);
+}
+.edit-dialog {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 32px);
+  display: flex;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-lg);
+}
+.edit-form {
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px 24px 18px;
+  overflow-y: auto;
+}
+.edit-form h2 {
+  margin: 0 0 2px;
+  font-size: 21px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+.edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.edit-field label,
+.edit-field-label {
+  font-size: 14px;
+  line-height: 1.35;
+}
+.edit-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.edit-input:focus {
+  outline: none;
+  border-color: var(--accent2);
+  box-shadow: 0 0 0 2px var(--accent-soft-bg);
+}
+.edit-input:disabled {
+  opacity: 0.65;
+}
+.edit-folder-box {
+  height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.edit-folder-row {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding-right: 8px;
+  border-radius: 6px;
+  color: var(--text);
+}
+.edit-folder-row:hover {
+  background: var(--hover);
+}
+.edit-folder-node.selected > .edit-folder-row {
+  background: var(--badge-bg);
+}
+.edit-folder-toggle {
+  width: 26px;
+  height: 100%;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.edit-folder-toggle.empty {
+  opacity: 0;
+  pointer-events: none;
+}
+.edit-folder-toggle:disabled {
+  cursor: default;
+}
+.edit-folder-chevron {
+  transition: transform 0.12s ease;
+}
+.edit-folder-chevron.open {
+  transform: rotate(90deg);
+}
+.edit-folder-pick {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.edit-folder-pick:disabled {
+  cursor: default;
+}
+.edit-folder-pick span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.edit-folder-icon {
+  flex: none;
+  display: inline-flex;
+  color: var(--text);
+}
+.edit-folder-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 16px 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.edit-folder-state.error-state {
+  color: var(--danger);
+}
+.edit-new-folder-row {
+  display: flex;
+  align-items: center;
+  padding: 3px 8px 3px 0;
+}
+.edit-new-folder-input {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+.edit-error,
+.edit-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.edit-error {
+  color: var(--danger);
+}
+.edit-hint {
+  color: var(--muted);
+}
+.edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+}
+.edit-action-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.edit-actions .btn {
+  min-width: 62px;
+  justify-content: center;
+  padding: 8px 16px;
+  border-radius: 7px;
+  font-size: 13.5px;
+}
+.edit-actions .btn.primary {
+  min-width: 58px;
+}
+.edit-actions .btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+.edit-actions .btn.primary:disabled:hover {
+  opacity: 0.55;
+}
+.edit-actions .btn.ghost:disabled:hover {
+  background: transparent;
+  border-color: var(--border);
+}
+@media (max-width: 480px) {
+  .edit-overlay {
+    padding: 8px;
+  }
+  .edit-dialog {
+    max-height: calc(100vh - 16px);
+  }
+  .edit-form {
+    padding: 18px 16px 14px;
+  }
+  .edit-folder-box {
+    height: 190px;
+  }
+}
+
 .toast {
   position: fixed;
   bottom: 28px;

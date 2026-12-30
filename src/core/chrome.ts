@@ -126,6 +126,15 @@ function findNodeInTree(nodes: BookmarkTreeNode[], id: string): BookmarkTreeNode
   return undefined;
 }
 
+function findParentInTree(nodes: BookmarkTreeNode[], id: string): BookmarkTreeNode | undefined {
+  for (const node of nodes) {
+    if (node.children?.some((child) => child.id === id)) return node;
+    const hit = findParentInTree(node.children ?? [], id);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
 /**
  * 读取某目录的真实子节点顺序（含子文件夹），排序时用于换算 move 的 index。
  * 真实扩展环境走 getChildren；只有 getTree 的降级环境（测试 / 旧实现）从树里查。
@@ -149,7 +158,7 @@ export async function getBookmarkChildren(id: string): Promise<BookmarkTreeNode[
  */
 export async function moveBookmark(
   id: string,
-  destination: { parentId: string; index: number },
+  destination: { parentId: string; index?: number },
 ): Promise<void> {
   const c = chromeGlobal();
   if (c?.bookmarks?.move) {
@@ -158,17 +167,73 @@ export async function moveBookmark(
   }
   // 开发预览（无扩展 API）：在演示树上模拟 Chromium 的同父级移动语义
   if (import.meta.env.DEV && !c?.bookmarks?.getTree) {
-    const parent = findNodeInTree(DEMO_TREE, destination.parentId);
-    if (!parent?.children) throw new Error('演示书签树中找不到目标目录');
-    const from = parent.children.findIndex((node) => node.id === id);
+    const sourceParent = findParentInTree(DEMO_TREE, id);
+    const targetParent = findNodeInTree(DEMO_TREE, destination.parentId);
+    if (!sourceParent?.children) throw new Error('演示书签树中找不到要移动的书签');
+    if (!targetParent?.children) throw new Error('演示书签树中找不到目标目录');
+    const from = sourceParent.children.findIndex((node) => node.id === id);
     if (from < 0) throw new Error('演示书签树中找不到要移动的书签');
-    const [node] = parent.children.splice(from, 1);
-    let insertAt = destination.index;
-    if (insertAt > from) insertAt -= 1;
-    parent.children.splice(insertAt, 0, node);
+    const [node] = sourceParent.children.splice(from, 1);
+    if (!node) throw new Error('演示书签树中找不到要移动的书签');
+
+    let insertAt = destination.index ?? targetParent.children.length;
+    // 同父级下 Chromium 的 index 以「移动前完整 children」为基准，向下移动要先减一
+    if (sourceParent === targetParent && destination.index !== undefined && insertAt > from) insertAt -= 1;
+    insertAt = Math.min(Math.max(insertAt, 0), targetParent.children.length);
+    targetParent.children.splice(insertAt, 0, node);
+    node.parentId = targetParent.id;
     return;
   }
   throw new Error('chrome.bookmarks.move API 不可用：请通过浏览器「加载解压缩的扩展」方式使用 AuraTab');
+}
+
+export interface BookmarkChanges {
+  title?: string;
+  url?: string;
+}
+
+/** 更新书签名称 / URL（真正写回浏览器收藏夹） */
+export async function updateBookmark(id: string, changes: BookmarkChanges): Promise<void> {
+  const c = chromeGlobal();
+  if (c?.bookmarks?.update) {
+    await c.bookmarks.update(id, changes);
+    return;
+  }
+  // 开发预览（无扩展 API）：在演示树上修改，便于直接验证弹窗保存后的效果
+  if (import.meta.env.DEV && !c?.bookmarks?.getTree) {
+    const node = findNodeInTree(DEMO_TREE, id);
+    if (!node) throw new Error('演示书签树中找不到要编辑的书签');
+    if (changes.title !== undefined) node.title = changes.title;
+    if (changes.url !== undefined) node.url = changes.url;
+    return;
+  }
+  throw new Error('chrome.bookmarks.update API 不可用：请通过浏览器「加载解压缩的扩展」方式使用 AuraTab');
+}
+
+let demoFolderSeq = 0;
+
+/** 在目标目录下新建文件夹（编辑弹窗的「新建文件夹」使用），返回新建的节点 */
+export async function createBookmarkFolder(parentId: string, title: string): Promise<BookmarkTreeNode> {
+  const c = chromeGlobal();
+  if (c?.bookmarks?.create) {
+    const created = await c.bookmarks.create({ parentId, title });
+    return created as unknown as BookmarkTreeNode;
+  }
+  // 开发预览（无扩展 API）：在演示树上追加空文件夹
+  if (import.meta.env.DEV && !c?.bookmarks?.getTree) {
+    const parent = findNodeInTree(DEMO_TREE, parentId);
+    if (!parent?.children) throw new Error('演示书签树中找不到目标目录');
+    demoFolderSeq += 1;
+    const created: BookmarkTreeNode = {
+      id: `demo-folder-${demoFolderSeq}`,
+      parentId,
+      title,
+      children: [],
+    };
+    parent.children.push(created);
+    return created;
+  }
+  throw new Error('chrome.bookmarks.create API 不可用：请通过浏览器「加载解压缩的扩展」方式使用 AuraTab');
 }
 
 /* ---------------------------------- 存储 ---------------------------------- */

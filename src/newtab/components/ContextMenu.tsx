@@ -10,13 +10,14 @@ interface ContextMenuProps {
   allowFileUrls: boolean;
   onClose: () => void;
   onToast: (msg: string) => void;
+  onEdit: (link: LinkNode) => void;
 }
 
 const MENU_W = 190;
-const MENU_H = 142;
+const MENU_H = 180;
 
-/** 卡片右键菜单（v1 只读：在新标签页打开 / 复制链接） */
-export function ContextMenu({ x, y, link, allowFileUrls, onClose, onToast }: ContextMenuProps) {
+/** 卡片右键菜单：编辑书签 / 在新标签页打开 / 复制链接 */
+export function ContextMenu({ x, y, link, allowFileUrls, onClose, onToast, onEdit }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -51,6 +52,15 @@ export function ContextMenu({ x, y, link, allowFileUrls, onClose, onToast }: Con
         }}
       >
         在新标签页打开
+      </button>
+      <button
+        role="menuitem"
+        onClick={() => {
+          onEdit(link);
+          onClose();
+        }}
+      >
+        编辑
       </button>
       <button
         role="menuitem"

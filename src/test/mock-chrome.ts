@@ -12,18 +12,48 @@ interface MockOptions {
 
 type StorageChange = { newValue?: unknown; oldValue?: unknown };
 type ChangeListener = (changes: Record<string, StorageChange>, areaName: string) => void;
+type BookmarkChange = { title?: string; url?: string };
+type BookmarkDestination = { parentId?: string; index?: number };
+
+export interface BookmarkCalls {
+  update: Array<{ id: string; changes: BookmarkChange }>;
+  move: Array<{ id: string; destination: BookmarkDestination }>;
+  create: Array<{ parentId: string; title: string }>;
+}
 
 export interface ChromeMock {
   store: { local: Map<string, unknown>; sync: Map<string, unknown> };
   listeners: ChangeListener[];
+  bookmarkCalls: BookmarkCalls;
   fireStorageChange(area: 'local' | 'sync', changes: Record<string, StorageChange>): void;
   uninstall(): void;
+}
+
+function findNode(nodes: BookmarkTreeNode[], id: string): BookmarkTreeNode | undefined {
+  for (const node of nodes) {
+    if (node.id === id) return node;
+    const hit = findNode(node.children ?? [], id);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+function findParent(nodes: BookmarkTreeNode[], id: string): BookmarkTreeNode | undefined {
+  for (const node of nodes) {
+    if (node.children?.some((child) => child.id === id)) return node;
+    const hit = findParent(node.children ?? [], id);
+    if (hit) return hit;
+  }
+  return undefined;
 }
 
 export function installChromeMock(opts: MockOptions = {}): ChromeMock {
   const local = new Map<string, unknown>(Object.entries(opts.localData ?? {}));
   const sync = new Map<string, unknown>(Object.entries(opts.syncData ?? {}));
   const listeners: ChangeListener[] = [];
+  const tree = structuredClone(opts.tree ?? []);
+  const bookmarkCalls: BookmarkCalls = { update: [], move: [], create: [] };
+  let createdSeq = 0;
 
   const makeArea = (store: Map<string, unknown>) => ({
     get: async (key: string) => (store.has(key) ? { [key]: store.get(key) } : {}),
@@ -37,7 +67,45 @@ export function installChromeMock(opts: MockOptions = {}): ChromeMock {
 
   const mock = {
     bookmarks: {
-      getTree: async () => opts.tree ?? [],
+      getTree: async () => structuredClone(tree),
+      update: async (id: string, changes: BookmarkChange) => {
+        bookmarkCalls.update.push({ id, changes });
+        const node = findNode(tree, id);
+        if (!node) throw new Error(`无法更新不存在的书签 ${id}`);
+        if (changes.title !== undefined) node.title = changes.title;
+        if (changes.url !== undefined) node.url = changes.url;
+        return structuredClone(node);
+      },
+      move: async (id: string, destination: BookmarkDestination) => {
+        bookmarkCalls.move.push({ id, destination });
+        const source = findParent(tree, id);
+        if (!source?.children) throw new Error(`找不到书签 ${id} 的父目录`);
+        const target = destination.parentId ? findNode(tree, destination.parentId) : source;
+        if (!target?.children) throw new Error('找不到目标目录');
+        const from = source.children.findIndex((node) => node.id === id);
+        if (from < 0) throw new Error(`找不到要移动的书签 ${id}`);
+        const [node] = source.children.splice(from, 1);
+        if (!node) throw new Error(`找不到要移动的书签 ${id}`);
+        let insertAt = destination.index ?? target.children.length;
+        if (source === target && destination.index !== undefined && insertAt > from) insertAt -= 1;
+        target.children.splice(Math.min(Math.max(insertAt, 0), target.children.length), 0, node);
+        node.parentId = target.id;
+        return node;
+      },
+      create: async ({ parentId, title }: { parentId: string; title: string }) => {
+        bookmarkCalls.create.push({ parentId, title });
+        const parent = findNode(tree, parentId);
+        if (!parent?.children) throw new Error('找不到目标目录');
+        createdSeq += 1;
+        const created: BookmarkTreeNode = {
+          id: `created-${createdSeq}`,
+          parentId,
+          title,
+          children: [],
+        };
+        parent.children.push(created);
+        return structuredClone(created);
+      },
     },
     storage: {
       local: makeArea(local),
@@ -62,6 +130,7 @@ export function installChromeMock(opts: MockOptions = {}): ChromeMock {
   return {
     store: { local, sync },
     listeners,
+    bookmarkCalls,
     fireStorageChange(area, changes) {
       for (const l of [...listeners]) l(changes, area);
     },

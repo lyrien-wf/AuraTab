@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { saveBookmarkEdit } from '../core/bookmarkActions';
+import type { BookmarkEditPlan } from '../core/bookmarkEdit';
 import { loadModel } from '../core/bookmarks';
 import { getBookmarkChildren, moveBookmark, onBookmarksDirty, openNewTab, openOptionsPage } from '../core/chrome';
 import { bookmarkMoveIndex, reorderLinks } from '../core/reorder';
@@ -14,6 +16,7 @@ import { BootError, describeError } from '../ui/BootError';
 import { BookmarkGrid } from './components/BookmarkGrid';
 import { Clock } from './components/Clock';
 import { ContextMenu } from './components/ContextMenu';
+import { EditBookmarkModal } from './components/EditBookmarkModal';
 import { FolderTree } from './components/FolderTree';
 import { SearchBox } from './components/SearchBox';
 
@@ -35,6 +38,7 @@ export default function App() {
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; link: LinkNode } | null>(null);
+  const [editingLink, setEditingLink] = useState<LinkNode | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   /** 取消选中瞬间冻结的书签网格快照，用于向下淡出 */
@@ -149,6 +153,7 @@ export default function App() {
   /* 全局快捷键：/ 聚焦搜索，Esc 关菜单/抽屉 */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (editingLink) return;
       const t = e.target as HTMLElement | null;
       const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
       if (e.key === '/' && !typing) {
@@ -163,7 +168,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [menu, drawerOpen, reorderMode]);
+  }, [menu, drawerOpen, reorderMode, editingLink]);
 
   /* toast 自动消失 */
   useEffect(() => {
@@ -357,6 +362,37 @@ export default function App() {
     e.preventDefault();
     setMenu({ x: e.clientX, y: e.clientY, link });
   }, []);
+
+  /** 右键「编辑」：退出排序态并打开编辑弹窗 */
+  const handleEditBookmark = useCallback((link: LinkNode) => {
+    setMenu(null);
+    setReorderMode(false);
+    setExitingGrid(null);
+    setEditingLink(link);
+  }, []);
+
+  /**
+   * 把编辑结果写回浏览器书签并立即重载模型。
+   * 更新与移动不是浏览器事务：失败也可能已经写入一部分，所以 catch 里同样重读真实书签树。
+   */
+  const handleSaveEdit = useCallback(
+    async (plan: BookmarkEditPlan) => {
+      const s = settingsRef.current;
+      const link = editingLink;
+      if (!s || !link) throw new Error('书签编辑状态已失效，请重新打开编辑窗口');
+      let wrote = false;
+      try {
+        wrote = await saveBookmarkEdit(link.id, plan);
+      } catch (err) {
+        await reloadModel(s);
+        throw err;
+      }
+      if (wrote) await reloadModel(s);
+      setEditingLink(null);
+      if (wrote) setToast('书签已更新');
+    },
+    [editingLink, reloadModel],
+  );
 
   /** 页面上的快捷设置修改（搜索引擎）：本地立即生效并保存到本机存储 */
   const updateSetting = useCallback(async (patch: Partial<Settings>) => {
@@ -636,6 +672,15 @@ export default function App() {
           allowFileUrls={settings.allowFileUrls}
           onClose={() => setMenu(null)}
           onToast={setToast}
+          onEdit={handleEditBookmark}
+        />
+      )}
+      {editingLink && (
+        <EditBookmarkModal
+          link={editingLink}
+          allowFileUrls={settings.allowFileUrls}
+          onClose={() => setEditingLink(null)}
+          onSave={handleSaveEdit}
         />
       )}
       {toast && (
