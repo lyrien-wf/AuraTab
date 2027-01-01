@@ -211,6 +211,7 @@ export async function updateBookmark(id: string, changes: BookmarkChanges): Prom
 }
 
 let demoFolderSeq = 0;
+let demoBookmarkSeq = 0;
 
 /** 在目标目录下新建文件夹（编辑弹窗的「新建文件夹」使用），返回新建的节点 */
 export async function createBookmarkFolder(parentId: string, title: string): Promise<BookmarkTreeNode> {
@@ -234,6 +235,62 @@ export async function createBookmarkFolder(parentId: string, title: string): Pro
     return created;
   }
   throw new Error('chrome.bookmarks.create API 不可用：请通过浏览器「加载解压缩的扩展」方式使用 AuraTab');
+}
+
+/**
+ * 重新创建书签（删除撤回用）。
+ * 可按 index 插回原目录的原位置；浏览器会分配新 id，但名称、URL 与顺序保持一致。
+ */
+export async function createBookmark(details: {
+  parentId: string;
+  title: string;
+  url: string;
+  index?: number;
+}): Promise<BookmarkTreeNode> {
+  const c = chromeGlobal();
+  if (c?.bookmarks?.create) {
+    const payload =
+      details.index === undefined
+        ? { parentId: details.parentId, title: details.title, url: details.url }
+        : { parentId: details.parentId, title: details.title, url: details.url, index: details.index };
+    const created = await c.bookmarks.create(payload);
+    return created as unknown as BookmarkTreeNode;
+  }
+  // 开发预览（无扩展 API）：按原 index 插回演示树
+  if (import.meta.env.DEV && !c?.bookmarks?.getTree) {
+    const parent = findNodeInTree(DEMO_TREE, details.parentId);
+    if (!parent?.children) throw new Error('演示书签树中找不到目标目录');
+    demoBookmarkSeq += 1;
+    const created: BookmarkTreeNode = {
+      id: `demo-bookmark-${demoBookmarkSeq}`,
+      parentId: details.parentId,
+      title: details.title,
+      url: details.url,
+      dateAdded: Date.now(),
+    };
+    const insertAt = Math.min(Math.max(details.index ?? parent.children.length, 0), parent.children.length);
+    parent.children.splice(insertAt, 0, created);
+    return created;
+  }
+  throw new Error('chrome.bookmarks.create API 不可用：请通过浏览器「加载解压缩的扩展」方式使用 AuraTab');
+}
+
+/** 删除书签（真正从浏览器收藏夹移除；书签同步由浏览器自身处理） */
+export async function removeBookmark(id: string): Promise<void> {
+  const c = chromeGlobal();
+  if (c?.bookmarks?.remove) {
+    await c.bookmarks.remove(id);
+    return;
+  }
+  // 开发预览（无扩展 API）：从演示树上移除
+  if (import.meta.env.DEV && !c?.bookmarks?.getTree) {
+    const parent = findParentInTree(DEMO_TREE, id);
+    const from = parent?.children?.findIndex((node) => node.id === id) ?? -1;
+    if (!parent?.children || from < 0) throw new Error('演示书签树中找不到要删除的书签');
+    parent.children.splice(from, 1);
+    return;
+  }
+  throw new Error('chrome.bookmarks.remove API 不可用：请通过浏览器「加载解压缩的扩展」方式使用 AuraTab');
 }
 
 /* ---------------------------------- 存储 ---------------------------------- */

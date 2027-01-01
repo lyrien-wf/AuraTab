@@ -11,13 +11,14 @@ interface ContextMenuProps {
   onClose: () => void;
   onToast: (msg: string) => void;
   onEdit: (link: LinkNode) => void;
+  onDelete: (link: LinkNode) => void;
 }
 
 const MENU_W = 190;
-const MENU_H = 180;
+const MENU_H = 216;
 
-/** 卡片右键菜单：编辑书签 / 在新标签页打开 / 复制链接 */
-export function ContextMenu({ x, y, link, allowFileUrls, onClose, onToast, onEdit }: ContextMenuProps) {
+/** 卡片右键菜单：编辑书签 / 在新标签页打开 / 复制链接 / 删除书签 */
+export function ContextMenu({ x, y, link, allowFileUrls, onClose, onToast, onEdit, onDelete }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -82,6 +83,16 @@ export function ContextMenu({ x, y, link, allowFileUrls, onClose, onToast, onEdi
       <div className="ctx-url" title={link.url}>
         {link.url}
       </div>
+      <button
+        role="menuitem"
+        className="ctx-delete"
+        onClick={() => {
+          onDelete(link);
+          onClose();
+        }}
+      >
+        删除
+      </button>
     </div>
   );
 }

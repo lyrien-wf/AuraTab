@@ -14,11 +14,18 @@ type StorageChange = { newValue?: unknown; oldValue?: unknown };
 type ChangeListener = (changes: Record<string, StorageChange>, areaName: string) => void;
 type BookmarkChange = { title?: string; url?: string };
 type BookmarkDestination = { parentId?: string; index?: number };
+export interface BookmarkCreateCall {
+  parentId: string;
+  title: string;
+  url?: string;
+  index?: number;
+}
 
 export interface BookmarkCalls {
   update: Array<{ id: string; changes: BookmarkChange }>;
   move: Array<{ id: string; destination: BookmarkDestination }>;
-  create: Array<{ parentId: string; title: string }>;
+  create: BookmarkCreateCall[];
+  remove: string[];
 }
 
 export interface ChromeMock {
@@ -52,7 +59,7 @@ export function installChromeMock(opts: MockOptions = {}): ChromeMock {
   const sync = new Map<string, unknown>(Object.entries(opts.syncData ?? {}));
   const listeners: ChangeListener[] = [];
   const tree = structuredClone(opts.tree ?? []);
-  const bookmarkCalls: BookmarkCalls = { update: [], move: [], create: [] };
+  const bookmarkCalls: BookmarkCalls = { update: [], move: [], create: [], remove: [] };
   let createdSeq = 0;
 
   const makeArea = (store: Map<string, unknown>) => ({
@@ -92,19 +99,38 @@ export function installChromeMock(opts: MockOptions = {}): ChromeMock {
         node.parentId = target.id;
         return node;
       },
-      create: async ({ parentId, title }: { parentId: string; title: string }) => {
-        bookmarkCalls.create.push({ parentId, title });
+      create: async ({
+        parentId,
+        title,
+        url,
+        index,
+      }: {
+        parentId: string;
+        title: string;
+        url?: string;
+        index?: number;
+      }) => {
+        const call: BookmarkCreateCall = { parentId, title };
+        if (url !== undefined) call.url = url;
+        if (index !== undefined) call.index = index;
+        bookmarkCalls.create.push(call);
         const parent = findNode(tree, parentId);
         if (!parent?.children) throw new Error('找不到目标目录');
         createdSeq += 1;
-        const created: BookmarkTreeNode = {
-          id: `created-${createdSeq}`,
-          parentId,
-          title,
-          children: [],
-        };
-        parent.children.push(created);
+        const created: BookmarkTreeNode =
+          url === undefined
+            ? { id: `created-${createdSeq}`, parentId, title, children: [] }
+            : { id: `created-${createdSeq}`, parentId, title, url };
+        const insertAt = Math.min(Math.max(index ?? parent.children.length, 0), parent.children.length);
+        parent.children.splice(insertAt, 0, created);
         return structuredClone(created);
+      },
+      remove: async (id: string) => {
+        bookmarkCalls.remove.push(id);
+        const parent = findParent(tree, id);
+        const from = parent?.children?.findIndex((node) => node.id === id) ?? -1;
+        if (!parent?.children || from < 0) throw new Error(`无法删除不存在的书签 ${id}`);
+        parent.children.splice(from, 1);
       },
     },
     storage: {

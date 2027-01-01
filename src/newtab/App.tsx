@@ -3,7 +3,15 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 import { saveBookmarkEdit } from '../core/bookmarkActions';
 import type { BookmarkEditPlan } from '../core/bookmarkEdit';
 import { loadModel } from '../core/bookmarks';
-import { getBookmarkChildren, moveBookmark, onBookmarksDirty, openNewTab, openOptionsPage } from '../core/chrome';
+import {
+  createBookmark,
+  getBookmarkChildren,
+  moveBookmark,
+  onBookmarksDirty,
+  openNewTab,
+  openOptionsPage,
+  removeBookmark,
+} from '../core/chrome';
 import { bookmarkMoveIndex, reorderLinks } from '../core/reorder';
 import type { DropPosition } from '../core/reorder';
 import { ENGINE_LABELS, buildSearchUrl, isEngineQuery, searchLinks, stripEnginePrefix } from '../core/search';
@@ -13,9 +21,10 @@ import { initTheme } from '../core/theme';
 import type { BookmarkModel, LinkNode, Settings } from '../core/types';
 import { isSafeUrl, navigateCurrent } from '../core/url';
 import { BootError, describeError } from '../ui/BootError';
-import { BookmarkGrid } from './components/BookmarkGrid';
+import { BookmarkGrid, type GridUndoSlot } from './components/BookmarkGrid';
 import { Clock } from './components/Clock';
 import { ContextMenu } from './components/ContextMenu';
+import { DeleteBookmarkDialog } from './components/DeleteBookmarkDialog';
 import { EditBookmarkModal } from './components/EditBookmarkModal';
 import { FolderTree } from './components/FolderTree';
 import { SearchBox } from './components/SearchBox';
@@ -25,6 +34,28 @@ const MAX_SIDEBAR = 420;
 const DEFAULT_SIDEBAR = 260;
 /** 双击保护窗口：与浏览器双击判定时长对齐，窗口内的再次点击视为"展开"而非切换选中 */
 const CLICK_GUARD_MS = 500;
+/** 删除后原位撤回提示的保留时间 */
+const UNDO_DELETE_TIMEOUT_MS = 10_000;
+const UNDO_DELETE_HINT = '10 秒内可撤回';
+
+interface PendingDelete {
+  link: LinkNode;
+  /** 删除前在当前网格中的下标（不含临时撤回占位） */
+  index: number;
+  /** 删除发生时的视图标识（当前目录或当前搜索词） */
+  viewKey: string;
+}
+
+interface UndoDelete {
+  key: number;
+  link: LinkNode;
+  /** 在原网格中的显示下标 */
+  displayIndex: number;
+  viewKey: string;
+  /** 删除前在浏览器完整 children 中的下标（含子文件夹） */
+  originalIndex: number;
+  expiresAt: number;
+}
 
 function clampWidth(w: number): number {
   return Math.min(MAX_SIDEBAR, Math.max(MIN_SIDEBAR, Math.round(w)));
@@ -39,6 +70,10 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; link: LinkNode } | null>(null);
   const [editingLink, setEditingLink] = useState<LinkNode | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [undoDelete, setUndoDelete] = useState<UndoDelete | null>(null);
+  const [undoingDelete, setUndoingDelete] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   /** 取消选中瞬间冻结的书签网格快照，用于向下淡出 */
@@ -66,6 +101,7 @@ export default function App() {
   const clickGuardRef = useRef<{ id: string; at: number; timer?: number } | null>(null);
   /** 排序写回的重入保护（state 更新前的同步锁） */
   const reorderingRef = useRef(false);
+  const undoSeqRef = useRef(0);
   const settingsRef = useRef<Settings | null>(null);
   settingsRef.current = settings;
 
@@ -153,7 +189,7 @@ export default function App() {
   /* 全局快捷键：/ 聚焦搜索，Esc 关菜单/抽屉 */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (editingLink) return;
+      if (editingLink || pendingDelete) return;
       const t = e.target as HTMLElement | null;
       const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
       if (e.key === '/' && !typing) {
@@ -168,7 +204,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [menu, drawerOpen, reorderMode, editingLink]);
+  }, [menu, drawerOpen, reorderMode, editingLink, pendingDelete]);
 
   /* toast 自动消失 */
   useEffect(() => {
@@ -176,6 +212,20 @@ export default function App() {
     const timer = setTimeout(() => setToast(null), 1600);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  /* 删除后的原位撤回占位：到时间自动收起；撤回提示被替换时旧定时器随之清理 */
+  useEffect(() => {
+    if (!undoDelete) return;
+    const remaining = undoDelete.expiresAt - Date.now();
+    if (remaining <= 0) {
+      setUndoDelete(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setUndoDelete((current) => (current?.key === undoDelete.key ? null : current));
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [undoDelete]);
 
   /* 搜索派生状态 */
   const engineMode = isEngineQuery(query);
@@ -194,6 +244,12 @@ export default function App() {
     : model && selectedId
       ? (model.linksByFolder.get(selectedId) ?? [])
       : [];
+  /** 当前网格视图标识：删除后的撤回占位只在同一目录 / 同一搜索词下显示 */
+  const viewKey = searching
+    ? `search:${query.trim().toLowerCase()}`
+    : selectedId
+      ? `folder:${selectedId}`
+      : null;
   /** 可进入 / 保持排序态：已选中目录、未在搜索、当前目录至少两条直接书签 */
   const canReorder = !!selectedId && !searching && !query.trim() && visibleLinks.length > 1;
 
@@ -393,6 +449,106 @@ export default function App() {
     },
     [editingLink, reloadModel],
   );
+
+  /** 右键「删除」：先记录当前网格位置，弹出二次确认，不直接删除 */
+  const handleRequestDelete = (link: LinkNode) => {
+    const index = visibleLinks.findIndex((item) => item.id === link.id);
+    if (!viewKey || index < 0) return;
+    setMenu(null);
+    setReorderMode(false);
+    setExitingGrid(null);
+    setPendingDelete({ link, index, viewKey });
+  };
+
+  /**
+   * 确认删除：先记录书签在原目录完整 children 中的下标，再调用浏览器删除；
+   * 成功后在当前网格的原下标处放置撤回占位。
+   */
+  const handleConfirmDelete = useCallback(
+    async () => {
+      const s = settingsRef.current;
+      const pending = pendingDelete;
+      if (!s || !pending || deleting) return;
+      setDeleting(true);
+      try {
+        const children = await getBookmarkChildren(pending.link.parentId);
+        const originalIndex = children.findIndex((node) => node.id === pending.link.id);
+        if (originalIndex < 0) {
+          await reloadModel(s);
+          setPendingDelete(null);
+          setToast('书签已不存在');
+          return;
+        }
+        await removeBookmark(pending.link.id);
+        await reloadModel(s);
+        undoSeqRef.current += 1;
+        setUndoDelete({
+          key: undoSeqRef.current,
+          link: pending.link,
+          displayIndex: pending.index,
+          viewKey: pending.viewKey,
+          originalIndex,
+          expiresAt: Date.now() + UNDO_DELETE_TIMEOUT_MS,
+        });
+        setPendingDelete(null);
+      } catch (err) {
+        console.error('[AuraTab] 删除书签失败：', err);
+        await reloadModel(s);
+        setPendingDelete(null);
+        setToast('删除失败，请重试');
+      } finally {
+        setDeleting(false);
+      }
+    },
+    [deleting, pendingDelete, reloadModel],
+  );
+
+  /** 撤回删除：按原目录、原 children 下标重新创建书签 */
+  const handleUndoDelete = useCallback(
+    async () => {
+      const s = settingsRef.current;
+      const deleted = undoDelete;
+      if (!s || !deleted || undoingDelete) return;
+      setUndoingDelete(true);
+      try {
+        const children = await getBookmarkChildren(deleted.link.parentId);
+        const index = Math.min(deleted.originalIndex, children.length);
+        await createBookmark({
+          parentId: deleted.link.parentId,
+          title: deleted.link.title,
+          url: deleted.link.url,
+          index,
+        });
+        await reloadModel(s);
+        setUndoDelete(null);
+        setToast('已撤回删除');
+      } catch (err) {
+        console.error('[AuraTab] 撤回删除失败：', err);
+        await reloadModel(s);
+        setToast('撤回失败，请重试');
+      } finally {
+        setUndoingDelete(false);
+      }
+    },
+    [reloadModel, undoDelete, undoingDelete],
+  );
+
+  const handleDismissUndo = () => {
+    if (!undoingDelete) setUndoDelete(null);
+  };
+
+  /** 仅在原来的目录 / 搜索词视图中显示原位撤回占位，切走再回来仍可在时限内撤回 */
+  const activeUndoSlot: GridUndoSlot | undefined =
+    undoDelete && viewKey === undoDelete.viewKey && undoDelete.expiresAt > Date.now()
+      ? {
+          index: undoDelete.displayIndex,
+          title: undoDelete.link.title || undoDelete.link.domain || undoDelete.link.url,
+          hint: UNDO_DELETE_HINT,
+          undoing: undoingDelete,
+          onUndo: () => void handleUndoDelete(),
+          onDismiss: handleDismissUndo,
+        }
+      : undefined;
 
   /** 页面上的快捷设置修改（搜索引擎）：本地立即生效并保存到本机存储 */
   const updateSetting = useCallback(async (patch: Partial<Settings>) => {
@@ -646,7 +802,7 @@ export default function App() {
           )}
 
           {!landing &&
-            (visibleLinks.length > 0 ? (
+            (visibleLinks.length > 0 || activeUndoSlot ? (
               <BookmarkGrid
                 links={visibleLinks}
                 perRow={settings.cardsPerRowHint}
@@ -657,6 +813,7 @@ export default function App() {
                 reorderMode={reorderMode}
                 reordering={reordering}
                 onReorder={handleReorder}
+                undoSlot={activeUndoSlot}
               />
             ) : (
               renderEmptyState()
@@ -673,6 +830,7 @@ export default function App() {
           onClose={() => setMenu(null)}
           onToast={setToast}
           onEdit={handleEditBookmark}
+          onDelete={handleRequestDelete}
         />
       )}
       {editingLink && (
@@ -681,6 +839,17 @@ export default function App() {
           allowFileUrls={settings.allowFileUrls}
           onClose={() => setEditingLink(null)}
           onSave={handleSaveEdit}
+        />
+      )}
+      {pendingDelete && (
+        <DeleteBookmarkDialog
+          link={pendingDelete.link}
+          deleting={deleting}
+          undoHint={UNDO_DELETE_HINT}
+          onCancel={() => {
+            if (!deleting) setPendingDelete(null);
+          }}
+          onConfirm={() => void handleConfirmDelete()}
         />
       )}
       {toast && (

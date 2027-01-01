@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { DropPosition } from '../../core/reorder';
 import type { LinkNode } from '../../core/types';
-import { BookmarkGrid } from './BookmarkGrid';
+import { BookmarkGrid, type GridUndoSlot } from './BookmarkGrid';
 
 afterEach(() => {
   cleanup();
@@ -22,15 +22,19 @@ const links: LinkNode[] = ['a', 'b', 'c'].map((id) => ({
 function Harness({
   reorderMode = true,
   onReorder = () => {},
+  items = links,
+  undoSlot,
 }: {
   reorderMode?: boolean;
   onReorder?: (draggedId: string, targetId: string, position: DropPosition) => void;
+  items?: LinkNode[];
+  undoSlot?: GridUndoSlot;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   return (
     <div ref={scrollRef}>
       <BookmarkGrid
-        links={links}
+        links={items}
         perRow="auto"
         allowFileUrls={false}
         openInNewTab={false}
@@ -38,6 +42,7 @@ function Harness({
         onCardContextMenu={() => {}}
         reorderMode={reorderMode}
         onReorder={onReorder}
+        undoSlot={undoSlot}
       />
     </div>
   );
@@ -162,6 +167,56 @@ describe('BookmarkGrid 拖拽排序', () => {
     fireDrag(anchors[2], 'dragover', dt, 110);
     fireDrag(anchors[2], 'drop', dt, 110);
     expect(onReorder).not.toHaveBeenCalled();
+  });
+});
+
+describe('BookmarkGrid 删除撤回占位', () => {
+  it('按原下标插入撤回卡，点击撤回 / 关闭分别触发回调', () => {
+    const onUndo = vi.fn();
+    const onDismiss = vi.fn();
+    render(
+      <Harness
+        undoSlot={{ index: 1, title: 'b', hint: '10 秒内可撤回', onUndo, onDismiss }}
+      />,
+    );
+    const grid = document.querySelector('.grid')!;
+    expect(grid.children).toHaveLength(4);
+    expect(grid.children[0].querySelector('.card-title')?.textContent).toBe('a');
+    expect(grid.children[1].classList.contains('undo-cell')).toBe(true);
+    expect(grid.children[1].textContent).toContain('已删除「b」');
+    expect(grid.children[1].textContent).toContain('10 秒内可撤回');
+    // 占位之后的卡片保持原有顺序
+    expect(grid.children[2].querySelector('.card-title')?.textContent).toBe('b');
+    expect(grid.children[3].querySelector('.card-title')?.textContent).toBe('c');
+
+    fireEvent.click(screen.getByRole('button', { name: '撤回删除「b」' }));
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '关闭撤回提示' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('目录已空时仍显示撤回占位；撤回中禁用按钮并显示正在恢复', () => {
+    render(
+      <Harness
+        items={[]}
+        undoSlot={{
+          index: 0,
+          title: 'a',
+          hint: '10 秒内可撤回',
+          undoing: true,
+          onUndo: () => {},
+          onDismiss: () => {},
+        }}
+      />,
+    );
+    const grid = document.querySelector('.grid')!;
+    expect(grid.children).toHaveLength(1);
+    const undo = screen.getByRole('button', { name: '撤回删除「a」' }) as HTMLButtonElement;
+    expect(undo.disabled).toBe(true);
+    expect(undo.textContent).toBe('正在恢复…');
+    expect(
+      (screen.getByRole('button', { name: '关闭撤回提示' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });
 

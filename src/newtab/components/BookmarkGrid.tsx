@@ -35,6 +35,18 @@ interface BookmarkGridProps {
   reordering?: boolean;
   /** 松手时回调：把 draggedId 放到 targetId 的前 / 后（同一目录内） */
   onReorder?: (draggedId: string, targetId: string, position: DropPosition) => void;
+  /** 删除后的原位置撤回占位；只在该位置插入一个格子，不参与排序 / 拖拽 */
+  undoSlot?: GridUndoSlot;
+}
+
+export interface GridUndoSlot {
+  /** 插入到当前书签列表的下标，超出范围时夹到末尾 */
+  index: number;
+  title: string;
+  hint: string;
+  undoing?: boolean;
+  onUndo: () => void;
+  onDismiss: () => void;
 }
 
 interface GridViewProps extends BookmarkGridProps {
@@ -47,6 +59,51 @@ interface DragState {
   edge: DropPosition | null;
 }
 const NO_DRAG: DragState = { draggedId: null, overId: null, edge: null };
+
+type GridEntry = { kind: 'link'; link: LinkNode } | { kind: 'undo' };
+
+function gridEntries(links: LinkNode[], undoSlot: GridUndoSlot | undefined): GridEntry[] {
+  const entries: GridEntry[] = links.map((link) => ({ kind: 'link', link }));
+  if (undoSlot) {
+    const at = Math.min(Math.max(undoSlot.index, 0), entries.length);
+    entries.splice(at, 0, { kind: 'undo' });
+  }
+  return entries;
+}
+
+/** 删除后的原位撤回卡：与普通书签卡同高，保持网格位置稳定 */
+function UndoCell({ slot }: { slot: GridUndoSlot }) {
+  return (
+    <div className="cell undo-cell" role="listitem">
+      <div className="undo-card">
+        <p className="undo-title" title={slot.title}>
+          已删除「{slot.title}」
+        </p>
+        <p className="undo-hint">{slot.hint}</p>
+        <div className="undo-actions">
+          <button
+            type="button"
+            className="undo-btn"
+            disabled={slot.undoing}
+            aria-label={`撤回删除「${slot.title}」`}
+            onClick={slot.onUndo}
+          >
+            {slot.undoing ? '正在恢复…' : '撤回'}
+          </button>
+          <button
+            type="button"
+            className="undo-dismiss"
+            disabled={slot.undoing}
+            aria-label="关闭撤回提示"
+            onClick={slot.onDismiss}
+          >
+            ×
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function dropEdgeFromEvent(e: ReactDragEvent<HTMLAnchorElement>): DropPosition {
   const rect = e.currentTarget.getBoundingClientRect();
@@ -221,19 +278,26 @@ function SimpleGrid({
   onCardContextMenu,
   reorderMode = false,
   dragForLink,
+  undoSlot,
 }: GridViewProps) {
+  const entries = gridEntries(links, undoSlot);
   return (
     <div className={`grid${reorderMode ? ' reorder-mode' : ''}`} role="list" style={gridColumns(perRow)}>
-      {links.map((link) => (
-        <BookmarkCard
-          key={link.id}
-          link={link}
-          allowFileUrls={allowFileUrls}
-          openInNewTab={openInNewTab}
-          onContextMenu={onCardContextMenu}
-          drag={dragForLink(link)}
-        />
-      ))}
+      {entries.map((entry) => {
+        if (entry.kind === 'undo') {
+          return undoSlot ? <UndoCell key="undo-delete" slot={undoSlot} /> : null;
+        }
+        return (
+          <BookmarkCard
+            key={entry.link.id}
+            link={entry.link}
+            allowFileUrls={allowFileUrls}
+            openInNewTab={openInNewTab}
+            onContextMenu={onCardContextMenu}
+            drag={dragForLink(entry.link)}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -251,6 +315,7 @@ function VirtualGrid({
   onCardContextMenu,
   reorderMode = false,
   dragForLink,
+  undoSlot,
 }: GridViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   // 初值与固定列数设置一致，避免首帧用 6 列切分后再重算造成的闪动
@@ -279,7 +344,8 @@ function VirtualGrid({
     };
   }, [perRow]);
 
-  const rowCount = Math.ceil(links.length / cols);
+  const entries = gridEntries(links, undoSlot);
+  const rowCount = Math.ceil(entries.length / cols);
   const virtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => scrollParentRef.current,
@@ -297,7 +363,7 @@ function VirtualGrid({
     >
       {virtualizer.getVirtualItems().map((vRow) => {
         const start = vRow.index * cols;
-        const slice = links.slice(start, start + cols);
+        const slice = entries.slice(start, start + cols);
         return (
           <div
             key={vRow.key}
@@ -308,16 +374,21 @@ function VirtualGrid({
               gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
             }}
           >
-            {slice.map((link) => (
-              <BookmarkCard
-                key={link.id}
-                link={link}
-                allowFileUrls={allowFileUrls}
-                openInNewTab={openInNewTab}
-                onContextMenu={onCardContextMenu}
-                drag={dragForLink(link)}
-              />
-            ))}
+            {slice.map((entry) => {
+              if (entry.kind === 'undo') {
+                return undoSlot ? <UndoCell key="undo-delete" slot={undoSlot} /> : null;
+              }
+              return (
+                <BookmarkCard
+                  key={entry.link.id}
+                  link={entry.link}
+                  allowFileUrls={allowFileUrls}
+                  openInNewTab={openInNewTab}
+                  onContextMenu={onCardContextMenu}
+                  drag={dragForLink(entry.link)}
+                />
+              );
+            })}
           </div>
         );
       })}
