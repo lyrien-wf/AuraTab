@@ -369,6 +369,87 @@ export function openNewTab(url: string): void {
   globalThis.open?.(url, '_blank');
 }
 
+export interface ActiveTabInfo {
+  id?: number;
+  windowId?: number;
+  url?: string;
+  title?: string;
+}
+
+/** 读取当前窗口的活动标签页；url / title 依赖 activeTab 权限（用户点击扩展图标时临时授予） */
+export async function getActiveTabInfo(): Promise<ActiveTabInfo | null> {
+  const c = chromeGlobal();
+  if (!c?.tabs?.query) return null;
+  const tabs = await c.tabs.query({ active: true, currentWindow: true });
+  const tab = tabs[0];
+  if (!tab) return null;
+  return {
+    id: tab.id,
+    windowId: tab.windowId,
+    url: tab.url ?? tab.pendingUrl,
+    title: tab.title,
+  };
+}
+
+export type BookmarkEditorLaunch =
+  | { mode: 'edit'; bookmarkId: string }
+  | { mode: 'add'; title: string; url: string };
+
+const EDITOR_WINDOW_WIDTH = 620;
+const EDITOR_WINDOW_HEIGHT = 720;
+
+/**
+ * 打开独立的书签编辑小窗口（type=popup），不在 320px 的工具栏弹窗里硬塞表单。
+ * 尽量以当前浏览器窗口为中心；取不到窗口位置时交给浏览器自然摆放。
+ */
+export async function openBookmarkEditorWindow(launch: BookmarkEditorLaunch): Promise<void> {
+  const base = runtimeGetURL('/editor.html');
+  if (!base) throw new Error('无法定位书签编辑页面');
+  const params = new URLSearchParams();
+  params.set('mode', launch.mode);
+  if (launch.mode === 'edit') {
+    params.set('bookmarkId', launch.bookmarkId);
+  } else {
+    params.set('title', launch.title);
+    params.set('url', launch.url);
+  }
+  const target = `${base}?${params.toString()}`;
+  const c = chromeGlobal();
+  if (c?.windows?.create) {
+    const placement: Pick<chrome.windows.CreateData, 'left' | 'top'> = {};
+    try {
+      const current = await c.windows.getLastFocused?.();
+      const { left, top, width, height } = current ?? {};
+      if (
+        typeof left === 'number' &&
+        typeof top === 'number' &&
+        typeof width === 'number' &&
+        typeof height === 'number'
+      ) {
+        placement.left = Math.max(0, Math.round(left + (width - EDITOR_WINDOW_WIDTH) / 2));
+        placement.top = Math.max(0, Math.round(top + (height - EDITOR_WINDOW_HEIGHT) / 2));
+      }
+    } catch {
+      // 取不到当前窗口位置时按浏览器默认位置打开
+    }
+    await c.windows.create({
+      url: target,
+      type: 'popup',
+      width: EDITOR_WINDOW_WIDTH,
+      height: EDITOR_WINDOW_HEIGHT,
+      focused: true,
+      ...placement,
+    });
+    return;
+  }
+  const opened = globalThis.open?.(
+    target,
+    '_blank',
+    `popup=yes,width=${EDITOR_WINDOW_WIDTH},height=${EDITOR_WINDOW_HEIGHT}`,
+  );
+  if (!opened) throw new Error('无法打开书签编辑窗口，请检查浏览器是否拦截了弹出窗口');
+}
+
 /** 站点图标：MV3 下通过扩展自身 _favicon 端点读取本地缓存图标，不请求第三方服务 */
 export function faviconUrl(pageUrl: string, size = 32): string | null {
   const base = runtimeGetURL('/_favicon/');

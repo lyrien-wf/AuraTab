@@ -8,6 +8,10 @@ interface MockOptions {
   tree?: BookmarkTreeNode[];
   syncData?: Record<string, unknown>;
   localData?: Record<string, unknown>;
+  /** 当前活动标签页；不传时 tabs.query 返回空数组 */
+  activeTab?: { id?: number; windowId?: number; url?: string; title?: string };
+  /** chrome.windows.getLastFocused 返回的窗口位置（用于校验小窗口居中） */
+  windowBounds?: { left: number; top: number; width: number; height: number };
 }
 
 type StorageChange = { newValue?: unknown; oldValue?: unknown };
@@ -28,10 +32,21 @@ export interface BookmarkCalls {
   remove: string[];
 }
 
+export interface OpenedWindowCall {
+  url?: string | string[];
+  type?: string;
+  width?: number;
+  height?: number;
+  left?: number;
+  top?: number;
+  focused?: boolean;
+}
+
 export interface ChromeMock {
   store: { local: Map<string, unknown>; sync: Map<string, unknown> };
   listeners: ChangeListener[];
   bookmarkCalls: BookmarkCalls;
+  openedWindows: OpenedWindowCall[];
   fireStorageChange(area: 'local' | 'sync', changes: Record<string, StorageChange>): void;
   uninstall(): void;
 }
@@ -60,6 +75,7 @@ export function installChromeMock(opts: MockOptions = {}): ChromeMock {
   const listeners: ChangeListener[] = [];
   const tree = structuredClone(opts.tree ?? []);
   const bookmarkCalls: BookmarkCalls = { update: [], move: [], create: [], remove: [] };
+  const openedWindows: OpenedWindowCall[] = [];
   let createdSeq = 0;
 
   const makeArea = (store: Map<string, unknown>) => ({
@@ -149,6 +165,26 @@ export function installChromeMock(opts: MockOptions = {}): ChromeMock {
       sendMessage: () => {},
       onMessage: { addListener: () => {}, removeListener: () => {} },
     },
+    tabs: {
+      query: async () =>
+        opts.activeTab
+          ? [
+              {
+                id: opts.activeTab.id ?? 1,
+                windowId: opts.activeTab.windowId ?? 1,
+                url: opts.activeTab.url,
+                title: opts.activeTab.title,
+              },
+            ]
+          : [],
+    },
+    windows: {
+      getLastFocused: async () => opts.windowBounds,
+      create: async (data: OpenedWindowCall) => {
+        openedWindows.push(data);
+        return { id: openedWindows.length, ...data };
+      },
+    },
   };
 
   (globalThis as Record<string, unknown>).chrome = mock;
@@ -157,6 +193,7 @@ export function installChromeMock(opts: MockOptions = {}): ChromeMock {
     store: { local, sync },
     listeners,
     bookmarkCalls,
+    openedWindows,
     fireStorageChange(area, changes) {
       for (const l of [...listeners]) l(changes, area);
     },

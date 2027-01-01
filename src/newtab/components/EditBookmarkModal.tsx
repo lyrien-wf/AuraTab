@@ -20,6 +20,9 @@ interface EditBookmarkModalProps {
   onClose: () => void;
   /** 保存成功由父组件关闭弹窗；抛错时弹窗保留并展示原因 */
   onSave: (plan: BookmarkEditPlan) => Promise<void>;
+  /** 标题与主按钮文案：独立编辑窗口在新增模式下会传入「添加书签 / 添加」 */
+  heading?: string;
+  saveLabel?: string;
 }
 
 /** 把刚创建的文件夹插入本地目录树，避免为了刷新列表再发一次 getTree */
@@ -82,7 +85,14 @@ function ChevronIcon({ open }: { open: boolean }) {
  * 编辑书签弹窗（参照 Edge「编辑收藏夹」）：名称、URL、目标文件夹树、新建文件夹。
  * 只负责表单与校验；写回浏览器书签由父组件传入的 onSave 完成。
  */
-export function EditBookmarkModal({ link, allowFileUrls, onClose, onSave }: EditBookmarkModalProps) {
+export function EditBookmarkModal({
+  link,
+  allowFileUrls,
+  onClose,
+  onSave,
+  heading = '编辑收藏夹',
+  saveLabel = '保存',
+}: EditBookmarkModalProps) {
   const [title, setTitle] = useState(link.title);
   const [url, setUrl] = useState(link.url);
   const [folders, setFolders] = useState<BookmarkFolderOption[] | null>(null);
@@ -372,7 +382,7 @@ export function EditBookmarkModal({ link, allowFileUrls, onClose, onSave }: Edit
         onKeyDown={handleDialogKeyDown}
       >
         <form className="edit-form" onSubmit={handleSubmit} noValidate>
-          <h2 id="edit-bookmark-title">编辑收藏夹</h2>
+          <h2 id="edit-bookmark-title">{heading}</h2>
 
           <div className="edit-field">
             <label htmlFor="edit-bookmark-name">名称</label>
@@ -465,7 +475,7 @@ export function EditBookmarkModal({ link, allowFileUrls, onClose, onSave }: Edit
                 className="btn primary edit-save"
                 disabled={!folders || !selectedFolderId || saving || creating || creatingFolder}
               >
-                {saving ? '保存中…' : '保存'}
+                {saving ? `${saveLabel}中…` : saveLabel}
               </button>
               <button type="button" className="btn ghost" disabled={saving} onClick={requestClose}>
                 取消

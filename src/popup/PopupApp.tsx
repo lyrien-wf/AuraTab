@@ -1,21 +1,37 @@
 import { useEffect, useState } from 'react';
-import { openNewTab, openOptionsPage } from '../core/chrome';
+import {
+  getActiveTabInfo,
+  getTree,
+  openBookmarkEditorWindow,
+  openNewTab,
+  openOptionsPage,
+} from '../core/chrome';
+import { findBookmarkByUrl } from '../core/pageBookmark';
 import { ENGINE_LABELS, buildSearchUrl, stripEnginePrefix } from '../core/search';
 import { loadSettings, saveSettings } from '../core/settings';
 import { initTheme } from '../core/theme';
 import type { Settings } from '../core/types';
+import { isSafeUrl } from '../core/url';
 import { BootError, describeError } from '../ui/BootError';
 
 const THEME_ORDER = ['system', 'light', 'dark'] as const;
 const THEME_ICONS: Record<Settings['theme'], string> = { system: '🌗', light: '☀️', dark: '🌙' };
 const THEME_LABELS: Record<Settings['theme'], string> = { system: '跟随系统', light: '浅色', dark: '深色' };
 
-/** 工具栏弹窗：快捷网页搜索 + 设置入口 + 主题切换 */
+type PageContext =
+  | { status: 'loading' }
+  | { status: 'edit'; bookmarkId: string; url: string }
+  | { status: 'add'; title: string; url: string }
+  | { status: 'unavailable'; reason: string };
+
+/** 工具栏弹窗：快捷网页搜索 + 当前页面书签编辑 / 新增 + 设置入口 + 主题切换 */
 export default function PopupApp() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [query, setQuery] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [pageContext, setPageContext] = useState<PageContext>({ status: 'loading' });
+  const [actionError, setActionError] = useState<string | null>(null);
   /** 重试计数：变化即重新执行一次加载流程 */
   const [bootNonce, setBootNonce] = useState(0);
 
@@ -28,6 +44,29 @@ export default function PopupApp() {
         if (!alive) return;
         setSettings(s);
         setLoadError(null);
+        try {
+          const tab = await getActiveTabInfo();
+          if (!alive) return;
+          if (!tab?.url) {
+            setPageContext({ status: 'unavailable', reason: '无法识别当前页面' });
+            return;
+          }
+          const [root] = await getTree();
+          if (!alive) return;
+          const existing = findBookmarkByUrl(root?.children ?? [], tab.url);
+          if (existing) {
+            setPageContext({ status: 'edit', bookmarkId: existing.node.id, url: tab.url });
+            return;
+          }
+          if (!isSafeUrl(tab.url, s.allowFileUrls)) {
+            setPageContext({ status: 'unavailable', reason: '当前页面不支持添加为书签' });
+            return;
+          }
+          setPageContext({ status: 'add', title: tab.title ?? '', url: tab.url });
+        } catch (err) {
+          console.error('[AuraTab] 识别当前页面失败：', err);
+          if (alive) setPageContext({ status: 'unavailable', reason: '无法识别当前页面' });
+        }
       } catch (err) {
         if (!alive) return;
         console.error('[AuraTab] 设置加载失败：', err);
@@ -82,6 +121,30 @@ export default function PopupApp() {
     }
   };
 
+  const handleBookmarkAction = async () => {
+    if (pageContext.status !== 'edit' && pageContext.status !== 'add') return;
+    setActionError(null);
+    try {
+      if (pageContext.status === 'edit') {
+        await openBookmarkEditorWindow({ mode: 'edit', bookmarkId: pageContext.bookmarkId });
+      } else {
+        await openBookmarkEditorWindow({
+          mode: 'add',
+          title: pageContext.title,
+          url: pageContext.url,
+        });
+      }
+    } catch (err) {
+      console.error('[AuraTab] 打开书签编辑窗口失败：', err);
+      setActionError(describeError(err));
+    }
+  };
+
+  let bookmarkActionLabel = '正在识别当前页面…';
+  if (pageContext.status === 'edit') bookmarkActionLabel = '编辑当前书签';
+  else if (pageContext.status === 'add') bookmarkActionLabel = '添加当前页面到书签';
+  else if (pageContext.status === 'unavailable') bookmarkActionLabel = '当前页面不可添加为书签';
+
   return (
     <div className="popup">
       <header className="popup-head">
@@ -104,6 +167,30 @@ export default function PopupApp() {
             }
           }}
         />
+      </div>
+
+      <div className="popup-bookmark">
+        <button
+          type="button"
+          className="btn primary popup-bookmark-btn"
+          disabled={pageContext.status !== 'edit' && pageContext.status !== 'add'}
+          onClick={() => void handleBookmarkAction()}
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <path
+              d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-3.8L6 21V4.5Z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinejoin="round"
+            />
+          </svg>
+          {bookmarkActionLabel}
+        </button>
+        {pageContext.status === 'unavailable' && (
+          <p className="popup-bookmark-hint" role="status">{pageContext.reason}</p>
+        )}
+        {actionError && <p className="opt-warn">打开编辑窗口失败：{actionError}</p>}
       </div>
 
       <div className="popup-actions">

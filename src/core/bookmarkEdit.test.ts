@@ -3,6 +3,7 @@ import type { BookmarkTreeNode } from './chrome';
 import {
   buildFolderOptions,
   findFolderPath,
+  pickDefaultFolderId,
   planBookmarkEdit,
   type BookmarkEditDraft,
 } from './bookmarkEdit';
@@ -53,6 +54,20 @@ describe('buildFolderOptions', () => {
     expect(findFolderPath(options, 'missing')).toBeNull();
     // 书签不是文件夹，不会出现在路径里
     expect(findFolderPath(options, '111')).toBeNull();
+  });
+});
+
+describe('pickDefaultFolderId', () => {
+  const options = buildFolderOptions(ROOT_CHILDREN);
+
+  it('优先使用设置中的默认目录，不存在时回退到第一个根目录', () => {
+    expect(pickDefaultFolderId(options, '12')).toBe('12');
+    expect(pickDefaultFolderId(options, 'missing')).toBe('1');
+    expect(pickDefaultFolderId(options)).toBe('1');
+  });
+
+  it('没有任何文件夹时返回 null', () => {
+    expect(pickDefaultFolderId([])).toBeNull();
   });
 });
 

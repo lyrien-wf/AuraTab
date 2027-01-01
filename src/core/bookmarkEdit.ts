@@ -77,6 +77,15 @@ export function findFolderPath(
   return null;
 }
 
+/** 新增书签的默认目标文件夹：优先设置中的默认目录，否则第一个根目录 */
+export function pickDefaultFolderId(
+  folders: readonly BookmarkFolderOption[],
+  preferredId?: string,
+): string | null {
+  if (preferredId && findFolderPath(folders, preferredId)) return preferredId;
+  return folders[0]?.id ?? null;
+}
+
 /**
  * 校验草稿并生成最小写入计划。
  *

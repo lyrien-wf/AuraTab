@@ -1614,6 +1614,31 @@ kbd {
 .searchbox.compact input {
   font-size: 13.5px;
 }
+.popup-bookmark {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.popup-bookmark-btn {
+  width: 100%;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 9px;
+}
+.btn.popup-bookmark-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+.popup-bookmark-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
 .popup-actions {
   display: flex;
   gap: 8px;
@@ -1629,4 +1654,24 @@ kbd {
   font-size: 11.5px;
   color: var(--muted);
   line-height: 1.7;
+}
+
+/* ---------------- 独立书签编辑窗口 ---------------- */
+
+.editor-body {
+  min-width: 300px;
+  background: var(--bg);
+}
+.editor-window {
+  min-height: 100vh;
+}
+.editor-window .edit-overlay {
+  background: var(--bg);
+}
+.editor-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 13px;
 }

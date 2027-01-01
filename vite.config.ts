@@ -1,8 +1,8 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
-// 页面构建：newtab / options / popup 三个 HTML 入口，产物平铺在 dist 根目录，
-// 与 manifest.json 中的路径（newtab.html、options.html、popup.html）保持一致。
+// 页面构建：newtab / options / popup / editor 四个 HTML 入口，产物平铺在 dist 根目录，
+// 与 manifest.json / 运行时打开的页面路径（editor.html 等）保持一致。
 export default defineConfig({
   plugins: [react()],
   build: {
@@ -19,6 +19,7 @@ export default defineConfig({
         newtab: 'newtab.html',
         options: 'options.html',
         popup: 'popup.html',
+        editor: 'editor.html',
       },
       // 固定产物文件名（去 hash）：扩展资源从本地加载，无需缓存指纹；
       // 重建时同名覆盖，避免旧页面请求已删除的哈希文件
